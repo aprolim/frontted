@@ -88,23 +88,115 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useAppStore } from '../stores/appStore'  // ✅ Ruta relativa corregida
+import { ref, onMounted, onUnmounted } from 'vue'
+import { useAppStore } from '../stores/appStore'
+import type { User } from '../../../shared/types'
 
 const appStore = useAppStore()
-const selectedEmployee = ref('')
-const messageText = ref('')
+const selectedEmployee = ref<string>('')
+const messageText = ref<string>('')
 
 const sendMessage = async (priority: 'normal' | 'urgent') => {
-  if (!selectedEmployee.value || !messageText.value) return
+  if (!selectedEmployee.value || !messageText.value.trim()) return
   
   try {
-    await appStore.sendMessage(selectedEmployee.value, messageText.value, priority)
-    messageText.value = ''
-    selectedEmployee.value = ''
-    alert('Mensaje enviado!')
+    console.log('📤 Admin enviando mensaje a:', selectedEmployee.value)
+    
+    const result = await appStore.sendMessage(selectedEmployee.value, messageText.value, priority)
+    
+    if (result) {
+      // ✅ AGREGAR MANUALMENTE al store para persistencia inmediata
+      // Esto asegura que el mensaje aparezca en MessagesView.vue
+      const adminMessage = {
+        _id: `admin-${Date.now()}`,
+        from: 'admin',
+        to: selectedEmployee.value,
+        content: messageText.value,
+        priority,
+        status: 'sent',
+        createdAt: new Date()
+      }
+      
+      // ✅ Verificar que no existe antes de agregar
+      const exists = appStore.messages.some(msg => 
+        msg._id === adminMessage._id || 
+        (msg.from === 'admin' && 
+         msg.to === selectedEmployee.value && 
+         msg.content === messageText.value &&
+         Date.now() - new Date(msg.createdAt).getTime() < 1000)
+      );
+      
+      if (!exists) {
+        appStore.messages.unshift(adminMessage);
+        console.log('✅ Mensaje del admin agregado al store:', adminMessage._id);
+      }
+      
+      messageText.value = ''
+      selectedEmployee.value = ''
+      alert('✅ Mensaje enviado correctamente!')
+      console.log('✅ Mensaje enviado exitosamente:', result)
+    } else {
+      throw new Error('No se pudo enviar el mensaje')
+    }
   } catch (error) {
-    alert('Error enviando mensaje')
+    console.error('❌ Error enviando mensaje:', error)
+    alert('Error enviando mensaje: ' + (error as Error).message)
   }
+}
+
+// Inicialización del socket para admin
+onMounted(() => {
+  console.log('🛡️ Inicializando Panel de Administración...')
+  
+  // Cargar datos iniciales
+  appStore.loadUsers()
+  appStore.loadTasks()
+  appStore.initializeSocket()
+  
+  // Unirse como admin en WebSocket
+  if (appStore.socket) {
+    appStore.socket.emit('join-admin')
+    console.log('🛡️ Admin unido a admin-room')
+    
+    // Escuchar mensajes entrantes de empleados
+    appStore.socket.on('new-message', (message) => {
+      console.log('📨 Admin recibió mensaje de empleado:', message)
+      
+      // Mostrar notificación si el mensaje es para admin
+      if (message.to === 'admin') {
+        showNotification('Nuevo mensaje del empleado', message.content)
+      }
+    })
+    
+    // Escuchar confirmación de mensajes enviados
+    appStore.socket.on('message-sent', (message) => {
+      console.log('📤 Confirmación de mensaje enviado:', message)
+    })
+  }
+})
+
+onUnmounted(() => {
+  if (appStore.socket) {
+    appStore.socket.off('new-message')
+    appStore.socket.off('message-sent')
+    console.log('🧹 Listeners de admin limpiados')
+  }
+})
+
+const showNotification = (title: string, body: string) => {
+  if ('Notification' in window) {
+    if (Notification.permission === 'granted') {
+      new Notification(title, { body })
+    } else if (Notification.permission !== 'denied') {
+      Notification.requestPermission().then(permission => {
+        if (permission === 'granted') {
+          new Notification(title, { body })
+        }
+      })
+    }
+  }
+  
+  // Fallback: alerta simple
+  alert(`📨 ${title}: ${body}`)
 }
 </script>

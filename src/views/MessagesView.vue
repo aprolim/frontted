@@ -170,24 +170,37 @@ const selectedUser = ref<User | null>(null)
 const newMessage = ref('')
 const messagesContainer = ref<HTMLElement>()
 
-// Computed: Mensajes de la conversación seleccionada
+// En MessagesView.vue - MODIFICAR la computed property conversationMessages:
+watch(appStore.messages, (newMessages) => {
+  console.log('🔄 Store de mensajes actualizado. Total:', newMessages.length);
+  newMessages.forEach((msg, index) => {
+    console.log(`   ${index + 1}. ${msg.from} → ${msg.to}: "${msg.content}"`);
+  });
+}, { deep: true, immediate: true });
+
 const conversationMessages = computed(() => {
   if (!selectedUser.value) {
     console.log('❌ No hay usuario seleccionado')
     return []
   }
   
-  console.log('🔄 Filtrando mensajes para usuario:', selectedUser.value.name)
+  console.log('🔄 Filtrando mensajes para usuario:', selectedUser.value.name, 'ID:', selectedUser.value._id)
   
-  const messages = appStore.messages.filter(msg => 
-    (msg.from === 'admin' && msg.to === selectedUser.value?._id) ||
-    (msg.from === selectedUser.value?._id && msg.to === 'admin')
-  )
-  
-  console.log(`📊 Mensajes encontrados: ${messages.length}`)
-  messages.forEach(msg => {
-    console.log(`   - ${msg.from} → ${msg.to}: ${msg.content.substring(0, 30)}...`)
+  const messages = appStore.messages.filter(msg => {
+    const isAdminToUser = msg.from === 'admin' && msg.to === selectedUser.value?._id;
+    const isUserToAdmin = msg.from === selectedUser.value?._id && msg.to === 'admin';
+    
+    console.log(`   Mensaje: ${msg.from} → ${msg.to} | Aplicable: ${isAdminToUser || isUserToAdmin}`);
+    
+    return isAdminToUser || isUserToAdmin;
   })
+  
+  console.log(`📊 Mensajes encontrados para ${selectedUser.value.name}: ${messages.length}`)
+  
+  // ✅ DEBUG: Mostrar detalles de cada mensaje
+  messages.forEach((msg, index) => {
+    console.log(`   ${index + 1}. ${msg.from} → ${msg.to}: "${msg.content}" (${msg._id})`);
+  });
   
   const sorted = messages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
   return sorted
@@ -249,24 +262,47 @@ const selectConversation = (user: User) => {
   })
 }
 
-// Enviar mensaje
+// En MessagesView.vue - AGREGAR más logs en sendMessage:
+
 const sendMessage = async () => {
   if (!selectedUser.value || !newMessage.value.trim()) return
 
+  let messageContent = '';
+  
   try {
-    console.log('📤 Admin enviando mensaje a:', selectedUser.value.name)
-    await appStore.sendMessage(selectedUser.value._id, newMessage.value, 'normal')
-    newMessage.value = ''
+    console.log('📤 MessagesView: Admin enviando mensaje a:', selectedUser.value.name, 'ID:', selectedUser.value._id)
     
-    // Auto-scroll al fondo
+    messageContent = newMessage.value.trim();
+    
+    const localMessage: Message = {
+      _id: `temp-${Date.now()}`,
+      from: 'admin',
+      to: selectedUser.value._id, // ✅ Verificar que este ID es correcto
+      content: messageContent,
+      priority: 'normal',
+      status: 'sent',
+      createdAt: new Date()
+    };
+    
+    console.log('💾 Mensaje local creado:', localMessage);
+    
+    appStore.messages.unshift(localMessage);
+    newMessage.value = '';
+    
+    console.log('📤 Enviando via API...');
+    const result = await appStore.sendMessage(selectedUser.value._id, messageContent, 'normal');
+    console.log('✅ Respuesta API:', result);
+    
+    // Auto-scroll
     nextTick(() => {
       if (messagesContainer.value) {
-        messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
+        messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
       }
-    })
+    });
+    
   } catch (error) {
-    console.error('❌ Error enviando mensaje:', error)
-    alert('Error al enviar el mensaje')
+    console.error('❌ Error:', error);
+    alert('Error al enviar el mensaje: ' + (error as Error).message);
   }
 }
 
@@ -290,41 +326,48 @@ watch(appStore.messages, (newMessages) => {
 
 // En MessagesView.vue, modificar el mounted y agregar WebSocket:
 
+// En MessagesView.vue - MODIFICAR el listener:
+
+// En MessagesView.vue - onMounted CORREGIDO:
+
 onMounted(() => {
   console.log('🚀 Inicializando MessagesView...')
   appStore.loadUsers()
   appStore.initializeSocket()
   
-  // ✅ ESCUCHAR mensajes en tiempo real
+  // ✅ SOLO inicialización - el store maneja los mensajes
+  console.log('🔕 MessagesView: No escuchando new-message (lo hace el store)');
+  
+  // ✅ OPCIONAL: Escuchar solo para efectos de UI (auto-scroll, etc.)
   if (appStore.socket) {
     appStore.socket.on('new-message', (message: Message) => {
-      console.log('📨 Nuevo mensaje recibido:', message)
+      console.log('📨 MessagesView: Mensaje recibido (solo para UI)');
       
-      // ✅ AGREGAR al store si no existe
-      const exists = appStore.messages.some(msg => msg._id === message._id)
-      if (!exists) {
-        appStore.messages.push(message)
-      }
-      
-      // Auto-scroll si es la conversación activa
+      // ✅ SOLO para auto-scroll, NO agregar al store
       if (selectedUser.value && 
           (message.from === selectedUser.value._id || message.to === selectedUser.value._id)) {
         nextTick(() => {
           if (messagesContainer.value) {
-            messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
+            messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
+            console.log('🔄 Auto-scroll realizado');
           }
-        })
+        });
       }
-    })
+    });
   }
   
-  // Verificar mensajes actuales
-  console.log('📊 Mensajes iniciales en store:', appStore.messages.length)
+  // Debug: Ver mensajes iniciales
+  console.log('📊 Mensajes iniciales en store:', appStore.messages.length);
+  appStore.messages.forEach((msg, index) => {
+    console.log(`   ${index + 1}. ${msg.from} → ${msg.to}: ${msg.content.substring(0, 30)}...`);
+  });
 });
+
 onUnmounted(() => {
   if (appStore.socket) {
-    appStore.socket.off('new-message')
-    console.log('🧹 Listeners de WebSocket limpiados correctamente')
+    // ✅ Solo limpiar el listener de UI, el store mantiene su listener
+    appStore.socket.off('new-message');
+    console.log('🧹 Listener de UI limpiado');
   }
-})
+});
 </script>

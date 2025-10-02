@@ -145,7 +145,7 @@ import { useAppStore } from '../stores/appStore'
 import type { Message, Task } from '../../../shared/types'
 
 const appStore = useAppStore()
-const employee = ref({ _id: '1', name: 'Juan Pérez', role: 'employee' })
+const employee = computed(() => appStore.currentUser || { _id: '1', name: 'Juan Pérez', role: 'employee' })
 const updatingLocation = ref(false)
 const selectedMessage = ref<Message | null>(null)
 const replyText = ref('')
@@ -286,24 +286,31 @@ const sendReply = async () => {
   }
 }
 
-// WebSocket para recibir mensajes en tiempo real
 const setupWebSocket = () => {
   if (appStore.socket) {
-    appStore.socket.emit('join-user', employee.value._id)
+    appStore.socket.emit('join-user', employee.value._id);
     
+    // Escuchar nuevos mensajes del admin
     appStore.socket.on('new-message', (message: Message) => {
+      console.log('📨 Empleado recibió mensaje:', message)
+      
       if (message.to === employee.value._id) {
+        // Agregar al store si no existe
+        const exists = appStore.messages.some(msg => msg._id === message._id);
+        if (!exists) {
+          appStore.messages.push(message);
+        }
+        
         // Mostrar notificación
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('Nuevo mensaje del administrador', {
-            body: message.content,
-            icon: '/pwa-192x192.png'
-          })
+            body: message.content
+          });
         }
       }
-    })
+    });
   }
-}
+};
 
 onMounted(() => {
   appStore.loadTasks()

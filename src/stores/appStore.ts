@@ -28,17 +28,23 @@ export const useAppStore = defineStore('app', () => {
       console.log('Conectado al servidor WebSocket')
     })
 
-    // Escuchar mensajes del empleado (para admin)
     socket.value.on('new-message', (message: Message) => {
-      messages.value.unshift(message)
+      console.log('📨 Store: Nuevo mensaje recibido');
+      
+      // ✅ VERIFICAR que no existe antes de agregar
+      const exists = messages.value.some(msg => msg._id === message._id);
+      if (!exists) {
+        messages.value.unshift(message);
+        console.log('✅ Store: Mensaje agregado (no duplicado):', message._id);
+      } else {
+        console.log('⚠️ Store: Mensaje duplicado ignorado:', message._id);
+      }
       
       // Mostrar notificación si el mensaje es para admin
       if (message.to === 'admin') {
-        showLocalNotification('Nuevo mensaje del empleado', message.content)
+        showLocalNotification('Nuevo mensaje del empleado', message.content);
       }
-    })
-
-    // Unirse como admin
+    });
     socket.value.emit('join-admin')
   }
 
@@ -53,35 +59,44 @@ export const useAppStore = defineStore('app', () => {
       users.value = [
         { _id: '1', name: 'Juan Pérez', role: 'employee', isOnline: true },
         { _id: '2', name: 'María García', role: 'employee', isOnline: false },
-        { _id: '3', name: 'Admin', role: 'admin', isOnline: true }
+        { _id: '3', name: 'Carlos López', role: 'employee', isOnline: true },
+        { _id: 'admin', name: 'Admin', role: 'admin', isOnline: true }
       ]
-      
-      // ✅ MENSANES DE PRUEBA COMPLETOS - ADMIN Y EMPLEADO
-      // En la sección de mensajes de prueba, agregar más mensajes del empleado
+        
+      // ✅ MÁS MENSAJES DE PRUEBA - INCLUYENDO DEL ADMIN
       messages.value = [
-        // Mensajes del ADMIN al EMPLEADO
+        // Mensajes del ADMIN a diferentes empleados
         {
-          _id: 'msg1',
+          _id: 'msg-admin-1',
           from: 'admin',
           to: '1',
           content: 'Buenos días Juan, ¿cómo va el avance de la revisión del sitio A?',
           priority: 'normal',
           status: 'read',
-          createdAt: new Date(Date.now() - 7200000)
+          createdAt: new Date(Date.now() - 7200000) // 2 horas atrás
         },
         {
-          _id: 'msg2', 
+          _id: 'msg-admin-2', 
           from: 'admin',
-          to: '1',
-          content: 'URGENTE: Hay un cliente esperando en el sitio C, por favor ve inmediatamente',
+          to: '2',
+          content: 'María, necesito el reporte de documentación para hoy',
+          priority: 'high',
+          status: 'sent',
+          createdAt: new Date(Date.now() - 3600000) // 1 hora atrás
+        },
+        {
+          _id: 'msg-admin-3',
+          from: 'admin', 
+          to: '3',
+          content: 'Carlos, el equipo B requiere mantenimiento urgente',
           priority: 'urgent',
           status: 'read',
-          createdAt: new Date(Date.now() - 3600000)
+          createdAt: new Date(Date.now() - 1800000) // 30 min atrás
         },
         
-        // ✅ MÁS MENSAJES DEL EMPLEADO AL ADMIN
+        // Respuestas de los empleados
         {
-          _id: 'msg3',
+          _id: 'msg-emp-1',
           from: '1',
           to: 'admin',
           content: 'Buenos días, ya estoy revisando el sitio A. Todo parece en orden por ahora.',
@@ -90,22 +105,13 @@ export const useAppStore = defineStore('app', () => {
           createdAt: new Date(Date.now() - 5400000)
         },
         {
-          _id: 'msg4',
-          from: '1', 
+          _id: 'msg-emp-2',
+          from: '3', 
           to: 'admin',
-          content: 'Recibido, voy para el sitio C inmediatamente. Estaré allí en 10 minutos.',
+          content: 'Entendido, voy a revisar el equipo B inmediatamente',
           priority: 'normal',
           status: 'read',
-          createdAt: new Date(Date.now() - 3000000)
-        },
-        {
-          _id: 'msg5',
-          from: '1',
-          to: 'admin', 
-          content: 'Sí, recibí el documento. Lo estoy revisando ahora.',
-          priority: 'normal',
-          status: 'sent', // ✅ Este debería mostrarse como "Nuevo"
-          createdAt: new Date(Date.now() - 900000)
+          createdAt: new Date(Date.now() - 1500000)
         }
       ]
     }
@@ -151,71 +157,64 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-// En stores/appStore.ts, modificar la acción sendMessage:
+// En stores/appStore.ts - MODIFICAR la función sendMessage:
 
-// En stores/appStore.ts - MEJORAR sendMessage:
-
-  const sendMessage = async (to: string, content: string, priority: 'normal' | 'high' | 'urgent'): Promise<Message> => {
-    try {
-      // Determinar el remitente basado en el contexto
-      const from = currentUser.value?.role === 'admin' ? 'admin' : currentUser.value?._id || '1';
-      
-      const response = await fetch('/api/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          from, // ✅ Usar el remitente correcto
-          to,
-          content,
-          priority,
-          status: 'sent'
-        })
-      });
-
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-
-      const newMessage = await response.json() as Message;
-      
-      // ✅ AGREGAR AL STORE LOCAL inmediatamente
-      if (!messages.value.some(msg => msg._id === newMessage._id)) {
-        messages.value.unshift(newMessage);
-        console.log('✅ Mensaje agregado al store:', newMessage)
-      }
-      
-      return newMessage;
-    } catch (error) {
-      console.error('Error enviando mensaje:', error);
-      
-      // Crear mensaje local como fallback
-      const from = currentUser.value?.role === 'admin' ? 'admin' : currentUser.value?._id || '1';
-      const fallbackMessage: Message = {
-        _id: `${from === 'admin' ? '' : 'emp-'}${Date.now()}`,
+const sendMessage = async (to: string, content: string, priority: 'normal' | 'high' | 'urgent'): Promise<Message> => {
+  try {
+    const from = currentUser.value?.role === 'admin' ? 'admin' : currentUser.value?._id || '1';
+    
+    console.log('📤 FRONTEND: Enviando mensaje via API...');
+    console.log('   From:', from, 'To:', to, 'Content:', content);
+    
+    const response = await fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
         from,
         to,
         content,
         priority,
-        status: 'sent',
-        createdAt: new Date()
-      };
-      
-      // ✅ AGREGAR AL STORE
-      messages.value.unshift(fallbackMessage);
-      console.log('✅ Mensaje de fallback agregado:', fallbackMessage)
-      
-      // ✅ EMITIR por WebSocket si está disponible
-      if (socket.value) {
-        socket.value.emit('send-message', fallbackMessage);
-        console.log('✅ Mensaje emitido por WebSocket (fallback)')
-      }
-      
-      // ✅ IMPORTANTE: Seguir devolviendo el mensaje pero también podríamos rechazar
-      // Depende de si quieres que se considere éxito o error
-      return fallbackMessage;
-      
-      // O si prefieres que falle completamente:
-      // throw new Error('No se pudo enviar el mensaje: ' + (error as Error).message)
+        status: 'sent'
+      })
+    });
+
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+
+    const newMessage = await response.json() as Message;
+    
+    console.log('✅ FRONTEND: Mensaje enviado via API, respuesta recibida:', newMessage._id);
+    
+    // ⚠️ IMPORTANTE: NO agregar al store aquí - lo hará el WebSocket
+    // El backend ya emitió el mensaje por WebSocket y el listener lo agregará
+    console.log('   ❌ NO agregando al store manualmente - lo hará WebSocket');
+    
+    return newMessage;
+  } catch (error) {
+    console.error('❌ FRONTEND: Error enviando mensaje:', error);
+    
+    // Solo en caso de error, usar fallback
+    const from = currentUser.value?.role === 'admin' ? 'admin' : currentUser.value?._id || '1';
+    const fallbackMessage: Message = {
+      _id: `${from === 'admin' ? 'admin-fallback-' : 'emp-fallback-'}${Date.now()}`,
+      from,
+      to,
+      content,
+      priority,
+      status: 'sent',
+      createdAt: new Date()
+    };
+    
+    console.log('🔄 FRONTEND: Usando fallback, agregando al store:', fallbackMessage._id);
+    messages.value.unshift(fallbackMessage);
+    
+    // En fallback, sí emitir por WebSocket
+    if (socket.value) {
+      socket.value.emit('send-message', fallbackMessage);
     }
-  };
+    
+    return fallbackMessage;
+  }
+};
 
   const updateLocation = async (location: { lat: number; lng: number; accuracy: number }, address: string) => {
     if (!currentUser.value) return
